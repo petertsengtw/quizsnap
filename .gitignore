@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# Xcode 個人設定（每台電腦、每個使用者不同）
+xcuserdata/
+*.xcuserstate
+
+# 建置產物
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# 本機設定與機密
+*.xcconfig.local
+.env
