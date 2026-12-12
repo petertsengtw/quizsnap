@@ -12,6 +12,8 @@
 - **鎖螢幕也能完成**：請求透過背景 `URLSession` 交給系統執行，App 被暫停或被系統終止都會繼續；完成時系統在背景喚醒 App 送出通知。
 - **手錶分則顯示**：答案依「第 N 題」拆成多則短通知；單題太長再切成「第 N 題（1/2）」「第 N 題（2/2）」，在手錶上往下滑就能看完。
 - **手錶 App**：若有安裝，會透過 WatchConnectivity 同步完整答案，可捲動閱讀。
+- **歷史紀錄**：每次解題成功自動保存答案與題目縮圖（最多 100 筆）；可查看、重新傳送到手錶、滑動刪除或全部刪除。重新開啟 App 時主畫面不顯示上次答案，舊答案從右上角的歷史紀錄查看。
+- **重新傳送到手錶**：不用重新送題目給 Claude；按下後 5 秒內鎖定 iPhone，通知就會轉到手錶。
 - **API Key 存在 Keychain**：只存在這台裝置，不會進備份。
 
 ## 運作流程
@@ -34,7 +36,7 @@ SolveService.handleCompletion
    ↓
 ├─ AnswerNotifier.postAnswer：拆成多則通知（iPhone 鎖定時轉到手錶）
 ├─ PhoneSession.send：同步到手錶 App
-└─ 答案存進 UserDefaults，下次打開 App 仍看得到
+└─ HistoryStore：答案與題目縮圖加入歷史紀錄
 ```
 
 ## 專案結構
@@ -44,6 +46,8 @@ SolveService.handleCompletion
 | `QuizSnap/QuizSnapApp.swift` | App 進入點、背景 session 喚醒處理；`AnswerNotifier` 負責拆分與發送通知 |
 | `QuizSnap/ContentView.swift` | 主畫面：API Key、拍照／相簿、題目縮圖、答案與錯誤；`CameraPicker` |
 | `QuizSnap/SolveService.swift` | 背景 `URLSession`：送出請求、重試、處理結果、背景喚醒 |
+| `QuizSnap/HistoryStore.swift` | 歷史紀錄的保存與刪除（`history.json` + 題目縮圖） |
+| `QuizSnap/HistoryView.swift` | 歷史紀錄列表與詳細頁 |
 | `QuizSnap/ClaudeClient.swift` | 組 Claude API 請求（含 system prompt）、解析回應與錯誤 |
 | `QuizSnap/APIKeyStore.swift` | API Key 的 Keychain 存取（並自動搬移舊版存在 UserDefaults 的 Key） |
 | `QuizSnap/PhoneSession.swift` | iPhone 端 WatchConnectivity，把答案送到手錶 App |
@@ -142,4 +146,4 @@ Debug 版也會在 Xcode 主控台印出 Claude 的原始回應（`[ClaudeClient
 
 - 照片會上傳到 Anthropic API 解題。
 - API Key 存在 Keychain（`ThisDeviceOnly`），不會備份或同步到其他裝置。
-- 最近一次的答案存在本機 UserDefaults，方便重新開啟 App 時顯示。
+- 歷史紀錄（答案與題目縮圖）只存在這台 iPhone 的 Application Support/History，可隨時刪除。

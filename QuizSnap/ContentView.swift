@@ -14,17 +14,20 @@ struct ContentView: View {
     private let maxPhotoCount = 10
     /// 正在讀取、縮小照片（還沒交給 SolveService）
     @State private var isPreparing = false
-    /// 「重新傳送到手錶」後的提示文字
-    @State private var resendNotice: String?
-    /// 重新傳送時延遲幾秒，讓使用者有時間鎖上 iPhone
-    private let resendDelay: TimeInterval = 5
 
     /// 解題狀態與答案由 SolveService 管理：請求在背景 URLSession 執行，鎖螢幕也能跑完
     private let solver = SolveService.shared
     private var isWorking: Bool { isPreparing || solver.isWorking }
 
+    /// 導覽路徑：主畫面 → 歷史紀錄 → 某一筆紀錄
+    @State private var path = NavigationPath()
+
+    private enum Route: Hashable {
+        case history
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 Section("Anthropic API Key") {
                     SecureField("sk-ant-...", text: $apiKey)
@@ -93,17 +96,8 @@ struct ContentView: View {
                         Text(solver.answer).textSelection(.enabled)
                     }
 
-                    Section {
-                        Button {
-                            resendToWatch()
-                        } label: {
-                            Label("重新傳送到手錶", systemImage: "applewatch.radiowaves.left.and.right")
-                                .frame(maxWidth: .infinity)
-                        }
+                    ResendToWatchSection(answer: solver.answer)
                         .disabled(isWorking)
-                    } footer: {
-                        Text(resendNotice ?? "按下後請在 \(Int(resendDelay)) 秒內鎖定 iPhone，通知才會轉到手錶。")
-                    }
                 }
 
                 if !solver.errorText.isEmpty {
@@ -113,6 +107,27 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("QuizSnap")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        path.append(Route.history)
+                    } label: {
+                        Label("歷史紀錄", systemImage: "clock.arrow.circlepath")
+                    }
+                }
+            }
+            // 所有頁面都由這個 NavigationStack 的 path 統一管理。
+            // 不要在工具列用 NavigationLink { 畫面 } 這種寫法：它和下一層的 NavigationLink(value:)
+            // 混用時，進入詳細頁會馬上被彈回列表。
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .history:
+                    HistoryView()
+                }
+            }
+            .navigationDestination(for: HistoryEntry.self) { entry in
+                HistoryDetailView(entry: entry)
+            }
             .onAppear {
                 apiKey = APIKeyStore.load()
             }
@@ -153,19 +168,6 @@ struct ContentView: View {
         UIImage(data: data)?.resized(maxSide: 1568)
     }
 
-    /// 把最近一次的答案重新以通知送到手錶，不用再送一次題目給 Claude。
-    /// iPhone 解鎖時通知不會轉到手錶，所以延遲送出，讓使用者先鎖上 iPhone。
-    private func resendToWatch() {
-        let answer = solver.answer
-        Task {
-            await AnswerNotifier.postAnswer(answer, delay: resendDelay)
-            PhoneSession.shared.send(answer: answer)   // 若有裝手錶 app 也一併同步
-            resendNotice = "已排程，\(Int(resendDelay)) 秒後送出。請現在鎖定 iPhone。"
-            try? await Task.sleep(for: .seconds(resendDelay + 3))
-            resendNotice = nil
-        }
-    }
-
     /// 開始一次解題：讀取照片後交給 SolveService 的背景 session。
     /// 立刻把 isPreparing 設為 true，避免在讀取照片期間又觸發第二次。
     /// loadImages 回傳成功讀到的照片與讀取失敗的張數。
@@ -195,6 +197,39 @@ struct ContentView: View {
             if failed > 0 && solver.errorText.isEmpty {
                 solver.errorText = "有 \(failed) 張照片無法讀取，已略過"
             }
+        }
+    }
+}
+
+/// 「重新傳送到手錶」按鈕：把答案重新以通知送到手錶，不用再送一次題目給 Claude。
+/// iPhone 解鎖時通知不會轉到手錶，所以延遲送出，讓使用者先鎖上 iPhone。
+/// 主畫面與歷史紀錄詳細頁共用。
+struct ResendToWatchSection: View {
+    let answer: String
+    @State private var notice: String?
+    /// 延遲幾秒送出，讓使用者有時間鎖上 iPhone
+    private let delay: TimeInterval = 5
+
+    var body: some View {
+        Section {
+            Button {
+                resend()
+            } label: {
+                Label("重新傳送到手錶", systemImage: "applewatch.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+        } footer: {
+            Text(notice ?? "按下後請在 \(Int(delay)) 秒內鎖定 iPhone，通知才會轉到手錶。")
+        }
+    }
+
+    private func resend() {
+        Task {
+            await AnswerNotifier.postAnswer(answer, delay: delay)
+            PhoneSession.shared.send(answer: answer)   // 若有裝手錶 app 也一併同步
+            notice = "已排程，\(Int(delay)) 秒後送出。請現在鎖定 iPhone。"
+            try? await Task.sleep(for: .seconds(delay + 3))
+            notice = nil
         }
     }
 }

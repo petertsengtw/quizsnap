@@ -15,8 +15,9 @@ final class SolveService: NSObject {
     static let sessionIdentifier = "QuizSnap.solve"
 
     private(set) var isWorking = false
-    /// 最近一次的答案；存在 UserDefaults，App 在背景被重新啟動後打開也看得到
-    private(set) var answer: String
+    /// 這次開啟 App 期間解出的答案（只放在記憶體）。
+    /// 重新開啟 App 時是空的；舊答案請從歷史紀錄查看。
+    private(set) var answer = ""
     var errorText = ""
 
     @ObservationIgnored private var session: URLSession!
@@ -27,7 +28,6 @@ final class SolveService: NSObject {
     @ObservationIgnored private var eventsFinished = false
     @ObservationIgnored private var eventsContinuation: CheckedContinuation<Void, Never>?
 
-    private static let answerKey = "lastAnswer"
     private static let maxRetries = 2
     /// 請求 body 的暫存檔（背景 session 只能從檔案上傳）；一次只會有一個請求
     private static var bodyFileURL: URL {
@@ -35,8 +35,9 @@ final class SolveService: NSObject {
     }
 
     private override init() {
-        answer = UserDefaults.standard.string(forKey: Self.answerKey) ?? ""
         super.init()
+        // 舊版會把上次答案存在這裡；現在改由歷史紀錄保存，清掉殘留
+        UserDefaults.standard.removeObject(forKey: "lastAnswer")
 
         let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         config.isDiscretionary = false            // 使用者在等答案，請系統立刻執行
@@ -66,6 +67,8 @@ final class SolveService: NSObject {
         do {
             let (request, body) = try await ClaudeClient(apiKey: apiKey).makeRequest(images: images)
             try body.write(to: Self.bodyFileURL, options: .atomic)
+            // 先存題目縮圖；解題成功才加入歷史紀錄
+            await HistoryStore.shared.beginPending(images: images)
             solveLog.notice("submit: \(images.count) image(s), body \(body.count) bytes")
             startTask(request: request, attempt: 0, delay: 0)
         } catch {
@@ -130,11 +133,12 @@ final class SolveService: NSObject {
             switch result {
             case .success(let text):
                 answer = text
-                UserDefaults.standard.set(text, forKey: Self.answerKey)
+                HistoryStore.shared.commitPending(answer: text)   // 加入歷史紀錄
                 await AnswerNotifier.postAnswer(text)    // 依題拆成多則短通知 → 轉到手錶
                 PhoneSession.shared.send(answer: text)   // 若有裝手錶 app 也一併送
             case .failure(let error):
                 solveLog.error("solve failed: \(error.localizedDescription)")
+                HistoryStore.shared.discardPending()
                 errorText = error.localizedDescription
                 AnswerNotifier.post(answer: "解題失敗：\(error.localizedDescription)")
             }
