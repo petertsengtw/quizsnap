@@ -47,24 +47,32 @@ enum AnswerNotifier {
 
     /// 把完整答案拆成多則短通知送出：先依「第 N 題」切成每題一則，
     /// 單題仍超過上限時再切成「第 N 題（1/2）」「第 N 題（2/2）」。
-    static func postAnswer(_ answer: String) async {
+    /// - Parameter delay: 延遲幾秒才送出。iPhone 解鎖時通知不會轉到手錶，
+    ///   所以從 App 裡「重新傳送」時要延遲，讓使用者有時間鎖上 iPhone。
+    static func postAnswer(_ answer: String, delay: TimeInterval = 0) async {
         let parts = notificationParts(of: answer, maxLength: maxBodyLength)
         let center = UNUserNotificationCenter.current()
         // 同一次解題的通知歸成同一組
         let thread = UUID().uuidString
 
-        // 通知列表是最新的排最上面，所以倒著送：第 1 題最後送出、排在最上面，往下滑就是題目順序。
-        // 只有最後送出的那則響鈴／震動，避免手錶連續震好幾下。
-        for (index, part) in parts.enumerated().reversed() {
+        // 依題號順序送出：第 1 題最先送達（實測手錶上這樣才會跟 iPhone 上的答案順序一致）。
+        // 只有第一則響鈴／震動，避免手錶連續震好幾下。
+        for (index, part) in parts.enumerated() {
             let content = UNMutableNotificationContent()
             content.title = part.title
             content.body = part.body
             content.threadIdentifier = thread
             content.sound = index == 0 ? .default : nil
 
+            // 延遲送出時，每則再錯開 0.5 秒，確保依題號順序到達
+            let trigger: UNNotificationTrigger? = delay > 0
+                ? UNTimeIntervalNotificationTrigger(timeInterval: delay + Double(index) * 0.5,
+                                                    repeats: false)
+                : nil
+
             let request = UNNotificationRequest(identifier: UUID().uuidString,
                                                 content: content,
-                                                trigger: nil)
+                                                trigger: trigger)
             // 逐則等待加入完成，讓送達時間依序排列
             do {
                 try await center.add(request)

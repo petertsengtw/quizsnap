@@ -14,6 +14,10 @@ struct ContentView: View {
     private let maxPhotoCount = 10
     /// 正在讀取、縮小照片（還沒交給 SolveService）
     @State private var isPreparing = false
+    /// 「重新傳送到手錶」後的提示文字
+    @State private var resendNotice: String?
+    /// 重新傳送時延遲幾秒，讓使用者有時間鎖上 iPhone
+    private let resendDelay: TimeInterval = 5
 
     /// 解題狀態與答案由 SolveService 管理：請求在背景 URLSession 執行，鎖螢幕也能跑完
     private let solver = SolveService.shared
@@ -88,6 +92,18 @@ struct ContentView: View {
                     Section("答案") {
                         Text(solver.answer).textSelection(.enabled)
                     }
+
+                    Section {
+                        Button {
+                            resendToWatch()
+                        } label: {
+                            Label("重新傳送到手錶", systemImage: "applewatch.radiowaves.left.and.right")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(isWorking)
+                    } footer: {
+                        Text(resendNotice ?? "按下後請在 \(Int(resendDelay)) 秒內鎖定 iPhone，通知才會轉到手錶。")
+                    }
                 }
 
                 if !solver.errorText.isEmpty {
@@ -135,6 +151,19 @@ struct ContentView: View {
     @concurrent
     private nonisolated static func downsampled(_ data: Data) async -> UIImage? {
         UIImage(data: data)?.resized(maxSide: 1568)
+    }
+
+    /// 把最近一次的答案重新以通知送到手錶，不用再送一次題目給 Claude。
+    /// iPhone 解鎖時通知不會轉到手錶，所以延遲送出，讓使用者先鎖上 iPhone。
+    private func resendToWatch() {
+        let answer = solver.answer
+        Task {
+            await AnswerNotifier.postAnswer(answer, delay: resendDelay)
+            PhoneSession.shared.send(answer: answer)   // 若有裝手錶 app 也一併同步
+            resendNotice = "已排程，\(Int(resendDelay)) 秒後送出。請現在鎖定 iPhone。"
+            try? await Task.sleep(for: .seconds(resendDelay + 3))
+            resendNotice = nil
+        }
     }
 
     /// 開始一次解題：讀取照片後交給 SolveService 的背景 session。
